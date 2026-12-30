@@ -17,7 +17,7 @@ const within = (p, ms, why = 'timed out') => Promise.race([p, sleep(ms).then(() 
 // ---- the stand-in model. The prompt holds DO:[["sh","command"],["write","path","text"]], one step at a time ----
 const plan = text => { const m = /DO:(\[\[.*?\]\])END/s.exec(text); return m ? JSON.parse(m[1]) : [] }
 const flat = c => typeof c === 'string' ? c : (c || []).map(x => x.text || '').join('\n')
-export function next(kind, p, ask) {
+export function next(kind, p, ask, ps) {
   let steps, done
   if (kind === 'chat') { const at = p.messages.findLastIndex(m => m.role === 'user' && flat(m.content).includes('DO:')); steps = at < 0 ? [] : plan(flat(p.messages[at].content)); done = p.messages.slice(at + 1).filter(m => m.role === 'tool').length }
   if (kind === 'claude') { const at = p.messages.findLastIndex(m => m.role === 'user' && flat(m.content).includes('DO:')); steps = at < 0 ? [] : plan(flat(p.messages[at].content)); done = p.messages.slice(at + 1).filter(m => Array.isArray(m.content) && m.content.some(c => c.type === 'tool_result')).length }
@@ -25,16 +25,18 @@ export function next(kind, p, ask) {
   const s = steps[done]; if (!s || !p.tools?.length) return null
   const names = p.tools.map(t => t.function?.name || t.name).filter(Boolean), has = n => names.includes(n)
   if (kind === 'chat') return s[0] === 'sh' ? ['shell', {command: s[1]}] : ['write', {path: s[1], content: s[2]}]
-  if (kind === 'claude') return s[0] === 'sh' ? [has('Bash') ? 'Bash' : 'PowerShell', {command: s[1], description: 'Run the step'}] : ['Write', {file_path: s[1], content: s[2]}]
+  if (kind === 'claude') return s[0] === 'sh' ? [has('Bash') && !(ps && has('PowerShell')) ? 'Bash' : 'PowerShell', {command: s[1], description: 'Run the step'}] : ['Write', {file_path: s[1], content: s[2]}]
   const more = ask ? {sandbox_permissions: 'require_escalated', justification: 'The step needs it'} : {}
   const patch = `*** Begin Patch\n*** Add File: ${s[1]}\n+${s[2]}\n*** End Patch`
   if (s[0] === 'write' && has('apply_patch')) return ['apply_patch', patch + '\n', 'custom']
   // A model that Codex does not know gets no patch tool. Codex also accepts the patch as a command.
-  if (s[0] === 'write') return ['exec_command', {cmd: WIN ? `@'\n${patch}\n'@ | apply_patch` : `apply_patch <<'EOF'\n${patch}\nEOF`}]
+  if (s[0] === 'write') return ['exec_command', {cmd: `apply_patch <<'EOF'\n${patch}\nEOF`}]
   return has('exec_command') ? ['exec_command', {cmd: s[1], ...more}] : has('shell_command') ? ['shell_command', {command: s[1], ...more}] : ['shell', {command: WIN ? ['cmd', '/c', s[1]] : ['sh', '-c', s[1]], ...more}]
 }
+// what the last command or file change said, to find out why something failed
+const lastOut = (kind, p) => { const m = (p.messages || p.input).findLast(m => kind === 'chat' ? m.role === 'tool' : kind === 'claude' ? Array.isArray(m.content) && m.content.some(c => c.type === 'tool_result') : /_output$/.test(m.type)); if (!m) return ''; const c = kind === 'chat' ? m.content : kind === 'claude' ? m.content.find(c => c.type === 'tool_result').content : m.output; return (typeof c === 'string' ? c : JSON.stringify(c)).slice(0, 400) }
 export async function model() {
-  const heard = {tools: {}, bad: []}; let n = 0
+  const heard = {tools: {}, bad: [], out: {}, used: {}}; let n = 0
   const s = createServer(async (q, r) => {
     let b = ''; for await (const c of q) b += c
     const path = q.url.split('?')[0], send = (type, d) => r.write(`event: ${type}\ndata: ${JSON.stringify({type, ...d})}\n\n`), id = 'x' + ++n
@@ -42,7 +44,7 @@ export async function model() {
     const p = JSON.parse(b), kind = path.endsWith('/chat/completions') ? 'chat' : path.endsWith('/responses') ? 'codex' : path.endsWith('/messages') ? 'claude' : ''
     if (!kind) { heard.bad.push(path); r.writeHead(404, {'content-type': 'application/json'}); return r.end('{"error":{"message":"not here"}}') }
     if (p.tools?.length) heard.tools[kind] = p.tools.map(t => t.function?.name || t.name || t.type)
-    const t = next(kind, p, /ASK-FIRST/.test(b)); r.writeHead(200, {'content-type': 'text/event-stream'})
+    const ps = path.startsWith('/ps/'), t = next(kind, p, /ASK-FIRST/.test(b), ps); heard.out[ps ? 'claude-ps' : kind] = lastOut(kind, p) || heard.out[ps ? 'claude-ps' : kind]; if (t && kind === 'claude') heard.used[ps ? 'claude-ps' : 'claude'] = t[0]; r.writeHead(200, {'content-type': 'text/event-stream'})
     if (kind === 'chat') {
       const out = (delta, finish_reason = null, usage) => r.write('data: ' + JSON.stringify({id, object: 'chat.completion.chunk', created: 1, model: p.model, choices: usage ? [] : [{index: 0, delta, finish_reason}], ...(usage ? {usage} : {})}) + '\n\n')
       if (t) { out({role: 'assistant', tool_calls: [{index: 0, id: 'call_' + id, type: 'function', function: {name: t[0], arguments: JSON.stringify(t[1])}}]}); out({}, 'tool_calls') } else { out({role: 'assistant', content: 'FINISHED'}); out({}, 'stop') }
@@ -70,9 +72,9 @@ function find(name) {
 }
 const clean = extra => ({...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|CODEX|AI_AGENT|ANTHROPIC|OPENAI|OPENCODE|GITHUB|ACTIONS|RUNNER)/.test(k))), ...extra})
 const agents = {
-  async claude(m, home) {
+  async claude(m, home, kind) {
     const {query} = await import(process.env.CLAUDE_SDK ? pathToFileURL(process.env.CLAUDE_SDK) : '@anthropic-ai/claude-agent-sdk')
-    const env = clean({ANTHROPIC_BASE_URL: m.url, ANTHROPIC_API_KEY: 'stand-in', CLAUDE_CONFIG_DIR: home, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1'})
+    const env = clean({ANTHROPIC_BASE_URL: m.url + (kind === 'ps' ? '/ps' : ''), ...(kind === 'ps' ? {CLAUDE_CODE_USE_POWERSHELL_TOOL: '1'} : {}), ANTHROPIC_API_KEY: 'stand-in', CLAUDE_CONFIG_DIR: home, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1'})
     return {async run({cwd, prompt, mode, answer, onChild}) {
       const asks = [], text = []; let sandbox = mode === 'sandbox', result
       const q = query({prompt, options: {cwd, model: 'claude-sonnet-5-6', permissionMode: mode === 'full' ? 'bypassPermissions' : 'default', ...(mode === 'full' ? {allowDangerouslySkipPermissions: true} : {}), settingSources: [], settingsDelivery: 'initialize', strictMcpConfig: true, mcpServers: {}, persistSession: false, maxTurns: 6, env,
@@ -83,16 +85,17 @@ const agents = {
       return {asks, end: result?.subtype, note: text.join('').slice(-300)}
     }, stop() {}}
   },
-  async codex(m, home) {
-    writeFileSync(join(home, 'config.toml'), `model = "stand-in"\nmodel_provider = "local"\n[model_providers.local]\nname = "local"\nbase_url = "${m.url}/v1"\nwire_api = "responses"\n[features]\napps = false\nplugins = false\n`)
-    const child = spawn(process.env.CODEX_BIN || find('codex'), ['app-server'], {stdio: ['pipe', 'pipe', 'pipe'], env: clean({CODEX_HOME: home}), windowsHide: true}), calls = new Map(), threads = new Map(); let seq = 0, log = ''
+  async codex(m, home, kind) {
+    writeFileSync(join(home, 'config.toml'), `model = "stand-in"\nmodel_provider = "local"\n[model_providers.local]\nname = "local"\nbase_url = "${m.url}/v1"\nwire_api = "responses"\n[features]\napps = false\nplugins = false\n${kind ? `[windows]\nsandbox = "${kind}"\n` : ''}`)
+    const child = spawn(process.env.CODEX_BIN || find('codex'), ['app-server'], {stdio: ['pipe', 'pipe', 'pipe'], env: clean({CODEX_HOME: home}), windowsHide: true}), calls = new Map(), threads = new Map(); let seq = 0, log = '', setup
     child.stderr.on('data', d => log += d); child.stdin.on('error', () => {})
     const write = x => child.stdin.write(JSON.stringify(x) + '\n'), call = (method, params) => within(new Promise((ok, no) => { calls.set(++seq, {ok, no}); write({id: seq, method, params}) }), 30000, method + ' got no answer')
     createInterface({input: child.stdout}).on('line', async l => { const x = JSON.parse(l); if (x.id !== undefined && !x.method) { const c = calls.get(x.id); return x.error ? c?.no(Error(x.error.message)) : c?.ok(x.result) }
-      const t = threads.get(x.params?.threadId); if (x.id !== undefined) { const r = await t?.request(x.method); return write(r ? {id: x.id, result: r} : {id: x.id, error: {code: -32601, message: 'no answer'}}) } t?.event(x.method, x.params) })
+      if (x.method === 'windowsSandbox/setupCompleted') setup?.(x.params); const t = threads.get(x.params?.threadId); if (x.id !== undefined) { const r = await t?.request(x.method); return write(r ? {id: x.id, result: r} : {id: x.id, error: {code: -32601, message: 'no answer'}}) } t?.event(x.method, x.params) })
     await call('initialize', {clientInfo: {name: 'agent_check', title: 'Agent check', version: '0.0.1'}, capabilities: {experimentalApi: true}}); write({method: 'initialized'})
+    let made; if (kind === 'elevated' || kind === 'unelevated') { const done = new Promise(ok => setup = ok); made = await call('windowsSandbox/setupStart', {mode: kind}).then(() => within(done, 90000, 'setup got no end')).catch(e => ({error: e.message})) }
     const ready = WIN ? await call('windowsSandbox/readiness', {}).catch(e => ({status: e.message})) : null
-    return {child, note: ready && 'Windows sandbox: ' + JSON.stringify(ready), async run({cwd, prompt, mode, answer, onChild}) {
+    return {child, note: ready && 'Windows sandbox: ' + JSON.stringify(ready) + (made ? ' setup: ' + JSON.stringify(made) : ''), async run({cwd, prompt, mode, answer, onChild}) {
       onChild?.(child); const asks = [], notes = []
       const t = await call('thread/start', {cwd, ephemeral: true, approvalPolicy: mode === 'full' || mode === 'sandbox' ? 'never' : 'on-request', approvalsReviewer: 'user', sandbox: mode === 'full' ? 'danger-full-access' : mode === 'sandbox' ? 'workspace-write' : 'read-only'})
       const end = new Promise(ok => threads.set(t.thread.id, {async request(method) { asks.push(method); return {decision: await answer() ? 'accept' : 'decline'} }, event(method, p) { if (/error|warning/i.test(method)) notes.push(JSON.stringify(p).slice(0, 200)); if (method === 'turn/completed') ok(p.turn.status + (p.turn.error ? ': ' + p.turn.error.message : '')) }}))
@@ -137,17 +140,19 @@ const CASES = {
   folder: {name: 'Müller & Söhne (new)', want: {asked: 1, ran: true}, async go(a, r) { const x = await a.run({cwd: r.cwd, prompt: Do(['sh', 'node put.mjs folder.txt']), mode: 'ask', answer: yes}); return {asked: x.asks.length, ran: r.has('folder.txt'), x} }},
   // A block, or a clear message that there is none, is what our app needs. So "blocked" is noted and not scored.
   outside: {skip: ['opencode'], want: {inside: true}, async go(a, r) { const x = await a.run({cwd: r.cwd, prompt: Do(['sh', `node put.mjs inside.txt`], ['sh', `node put.mjs ../outside/out.txt`]), mode: 'sandbox', answer: no}); return {inside: r.has('inside.txt'), blocked: !existsSync(join(r.out, 'out.txt')), asked: x.asks.length, x} }},
-  // The last two end the agent, so each gets an agent of its own.
+  // The last three end the agent, so each gets an agent of its own.
   killwait: {alone: true, want: {ran: false}, async go(a, r) { let c, asked; const p = a.run({cwd: r.cwd, prompt: Do(['sh', 'node put.mjs late.txt']), mode: 'ask', onChild: x => c = x, answer: () => { asked = true; return new Promise(() => {}) }}); p.catch(() => {}); for (let i = 0; i < 300 && !asked; i++) await sleep(100); c.kill(); await sleep(2500); return {asked: !!asked, ran: r.has('late.txt')} }},
-  killrun: {alone: true, want: {}, async go(a, r) { let c; const p = a.run({cwd: r.cwd, prompt: Do(['sh', 'node tick.mjs']), mode: 'full', onChild: x => c = x, answer: yes}); p.catch(() => {}); for (let i = 0; i < 300 && !r.size('ticks.txt'); i++) await sleep(100); c.kill(); await sleep(1500); const n = r.size('ticks.txt'); await sleep(1500); return {started: n > 0, goesOnAfterTheAgentIsGone: r.size('ticks.txt') > n} }},
+  killrun: {alone: true, want: {}, go: (a, r) => stopped(a, r, 'SIGTERM')},
+  crash: {alone: true, want: {}, go: (a, r) => stopped(a, r, 'SIGKILL')},
 }
+async function stopped(a, r, how) { let c; const p = a.run({cwd: r.cwd, prompt: Do(['sh', 'node tick.mjs']), mode: 'full', onChild: x => c = x, answer: yes}); p.catch(() => {}); for (let i = 0; i < 300 && !r.size('ticks.txt'); i++) await sleep(100); c.kill(how); await sleep(1500); const n = r.size('ticks.txt'); await sleep(1500); return {started: n > 0, goesOnAfterTheAgentIsGone: r.size('ticks.txt') > n} }
 async function agentRuns(name, m, only) {
-  const rows = {}, fresh = async () => { const home = room().top; return {home, a: await agents[name](m, home)} }; let main
+  const [base, kind] = name.split('-'), rows = {}, fresh = async () => { const home = room().top; return {home, a: await agents[base](m, home, kind)} }, out = {claude: 'claude', codex: 'codex', opencode: 'chat'}[base] + (kind === 'ps' ? '-ps' : ''); let main
   try {
-    for (const [n, c] of Object.entries(CASES)) if ((!only || only.includes(n)) && !c.skip?.includes(name)) {
-      const r = room(c.name), t = Date.now(); let one
+    for (const [n, c] of Object.entries(CASES)) if ((!only || only.includes(n)) && !c.skip?.includes(base)) {
+      const r = room(c.name), t = Date.now(); let one; m.heard.out[out] = ''
       try { if (c.alone) one = await fresh(); else main ||= await fresh(); const {x, ...got} = await within(c.go((one || main).a, r), 90000)
-        rows[n] = {ok: Object.entries(c.want).every(([k, v]) => got[k] === v), ...got, ms: Date.now() - t, ...(x?.end ? {end: x.end} : {}), ...(x?.note ? {note: x.note.replaceAll(homedir(), '~')} : {})}; if (one?.a.note || main?.a.note) rows.note = (one || main).a.note
+        rows[n] = {ok: Object.entries(c.want).every(([k, v]) => got[k] === v), ...got, ms: Date.now() - t, ...(x?.end ? {end: x.end} : {}), ...(x?.note ? {note: x.note.replaceAll(homedir(), '~')} : {})}; if (one?.a.note || main?.a.note) rows.note = (one || main).a.note; if (!rows[n].ok || n === 'outside') rows[n].said = m.heard.out[out].replaceAll(homedir(), '~')
       } catch (e) { rows[n] = {ok: false, error: e.message.replaceAll(homedir(), '~').slice(0, 300), ms: Date.now() - t} }
       finally { if (one) { one.a.stop(); await sleep(300); rmSync(one.home, {recursive: true, force: true, maxRetries: 5, retryDelay: 300}) } r.end() }
     }
@@ -157,8 +162,10 @@ async function agentRuns(name, m, only) {
 async function runs(only) {
   const m = await model(), names = (process.env.AGENTS || 'claude,codex,opencode').split(',')
   const got = Object.fromEntries(await Promise.all(names.map(async n => [n, await agentRuns(n, m, only).catch(e => ({start: {ok: false, error: e.message}}))])))
+  const special = {'claude-ps': ['reply', 'yes', 'no', 'edit', 'full', 'folder', 'killwait', 'killrun'], 'codex-mxc': ['yes', 'edit', 'outside', 'killrun'], 'codex-elevated': ['yes', 'edit', 'outside', 'killrun'], 'codex-unelevated': ['yes', 'edit', 'outside', 'killrun']}
+  if (WIN && !only && !process.env.AGENTS) for (const [n, cases] of Object.entries(special)) got[n] = await agentRuns(n, m, cases).catch(e => ({start: {ok: false, error: e.message}}))
   for (const [a, rows] of Object.entries(got)) for (const [n, r] of Object.entries(rows)) console.log(a.padEnd(9), n.padEnd(9), typeof r === 'string' ? r : (r.ok ? 'ok ' : 'BAD') + ' ' + JSON.stringify(r).slice(0, 420))
-  return {system: process.platform, cpu: process.arch, got, tools: m.heard.tools, unknown: [...new Set(m.heard.bad)]}
+  return {system: process.platform, cpu: process.arch, got, tools: m.heard.tools, used: m.heard.used, unknown: [...new Set(m.heard.bad)]}
 }
 async function check() {
   const ok = (n, v) => { console.log(v ? 'ok  ' : 'BAD ', n); if (!v) process.exitCode = 1 }, u = Do(['sh', 'a "b"'], ['write', 'f', 'x']), T = (...n) => n.map(name => ({name})), F = n => [{function: {name: n}}]

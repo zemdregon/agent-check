@@ -1,7 +1,13 @@
 # Goes to .github/workflows/check.yml in a small public project. Starts only by hand.
 # The public project holds: package.json, systems.mjs, search.mjs, chats.txt, questions.txt and this file. Never own.mjs.
 name: Agent check
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      search:
+        description: Also run the search test
+        type: boolean
+        default: false
 permissions: {}
 defaults:
   run:
@@ -23,6 +29,11 @@ jobs:
           node-version: 24
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y bubblewrap socat ripgrep
+      # Ubuntu blocks the sandbox until bubblewrap has a profile. This is the step from the Claude Code documentation.
+      - if: runner.os == 'Linux'
+        run: |
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n  include if exists <local/bwrap>\n}\n' | sudo tee /etc/apparmor.d/bwrap
+          sudo systemctl reload apparmor
       - run: npm install --no-audit --no-fund
       - run: node systems.mjs check
       - run: node systems.mjs real
@@ -31,6 +42,7 @@ jobs:
           name: agents-${{ matrix.os }}
           path: results-*.json
   search:
+    if: inputs.search
     strategy:
       fail-fast: false
       matrix:
