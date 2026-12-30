@@ -34,10 +34,10 @@ export const place = (scores, docs, right) => order(scores).findIndex(i => right
 // ---- the model as a small local server ----
 export async function serve(folder, m, {threads, gpu}) {
   const port = 18000 + Math.floor(Math.random() * 2000), child = spawn(process.env.LLAMA || 'llama-server', ['-m', join(folder, m.file), '--embedding', '--pooling', m.pooling, '--host', '127.0.0.1', '--port', String(port), '-c', '8192', '-b', '2048', '-ub', '2048', '-np', '4', '--offline', '-t', String(threads), '-ngl', gpu ? 'all' : '0', ...(gpu ? [] : ['--device', 'none'])], {stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true})
-  let log = '', most = 0; for (const s of [child.stdout, child.stderr]) s.on('data', d => log = (log + d).slice(-3000)); child.on('error', e => log += e.message)
+  let log = '', most = 0; for (const s of [child.stdout, child.stderr]) s.on('data', d => log = (log + d).slice(-6000)); child.on('error', e => log += e.message)
   for (let i = 0; i < 600; i++) { if (child.exitCode !== null) throw Error('model did not start: ' + log.slice(-400)); if (await fetch(`http://127.0.0.1:${port}/health`).then(r => r.ok, () => false)) break; await sleep(100) }
   const mem = () => { try { const kb = process.platform === 'win32' ? +execFileSync('powershell', ['-NoProfile', '-c', `(Get-Process -Id ${child.pid}).WorkingSet64/1KB`]) : +execFileSync('ps', ['-o', 'rss=', '-p', String(child.pid)]); most = Math.max(most, kb / 1024) } catch {} }
-  return {async embed(input) { const out = []; for (let i = 0; i < input.length; i += 16) { const r = await fetch(`http://127.0.0.1:${port}/v1/embeddings`, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({input: input.slice(i, i + 16)})}), j = await r.json(); if (!r.ok) throw Error(JSON.stringify(j).slice(0, 300)); out.push(...j.data.sort((a, b) => a.index - b.index).map(x => x.embedding)); if (i % 160 === 0) mem() } mem(); return out }, memory: () => Math.round(most), stop: () => child.kill()}
+  return {async embed(input) { const out = []; for (let i = 0; i < input.length; i += 16) { const r = await fetch(`http://127.0.0.1:${port}/v1/embeddings`, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({input: input.slice(i, i + 16)})}).catch(async e => { await sleep(1000); throw Error(`the model stopped (${e.cause?.code || e.message}, exit ${child.exitCode ?? child.signalCode}): ${log.slice(-1500)}`) }), j = await r.json(); if (!r.ok) throw Error(JSON.stringify(j).slice(0, 300)); out.push(...j.data.sort((a, b) => a.index - b.index).map(x => x.embedding)); if (i % 160 === 0) mem() } mem(); return out }, memory: () => Math.round(most), stop: () => child.kill()}
 }
 const show = (name, marks) => console.log(name.padEnd(44), Object.entries(marks).map(([k, v]) => `${k} ${v.first}/${v.top5}/${v.of}`).join('   '))
 const kinds = [...new Set(ASKS.map(a => a.kind))], perKind = ranks => Object.fromEntries([['all', mark(ranks)], ...kinds.map(k => [k, mark(ranks.filter((_, i) => ASKS[i].kind === k))])])
@@ -46,19 +46,20 @@ async function quality(folder) {
   const ws = wordSearch(CHATS), W = ASKS.map(a => ws(a.q)), out = {}; const add = (n, S) => { out[n] = perKind(S.map((s, i) => place(s, CHATS, ASKS[i].right))); show(n, out[n]) }
   console.log('right chat on place 1 / in the first 5 / of'); add('only words', W)
   for (const [name, m] of Object.entries(MODELS)) {
-    const s = await serve(folder, m, {threads: 4, gpu: false})
-    try { const D = await s.embed(CHATS.map(c => m.doc(c.text, c.title))), Q = await s.embed(ASKS.map(a => m.ask(a.q)))
+    let s
+    try { s = await serve(folder, m, {threads: 4, gpu: false})
+      const D = await s.embed(CHATS.map(c => m.doc(c.text, c.title))), Q = await s.embed(ASKS.map(a => m.ask(a.q)))
       for (const n of m.sizes) { const d = D.map(v => cut(v, n)), S = Q.map(q => { const c = cut(q, n); return d.map(v => dot(v, c)) }); add(`${name}, ${n} numbers`, S); add(`${name}, ${n} numbers + words`, S.map((s, i) => both(s, W[i]))) }
-    } finally { s.stop() }
+    } catch (e) { out[name] = {error: e.message}; console.log(name, 'FAILED', e.message) } finally { s?.stop() }
   } return out
 }
 async function speed(folder) {
   // 240 texts of about 150 words, close to a real note
   const long = Array.from({length: 240}, (_, i) => Array.from({length: 6}, (_, k) => CHATS[(i * 7 + k * 11) % CHATS.length].text).join(' ')), out = []
   for (const [name, m] of Object.entries(MODELS)) for (const how of [{threads: 2, gpu: false}, {threads: 4, gpu: false}, ...(process.platform === 'darwin' ? [{threads: 4, gpu: true}] : [])]) {
-    const t0 = Date.now(), s = await serve(folder, m, how), start = Date.now() - t0
-    try { await s.embed([m.doc(long[0])]); const t = Date.now(); await s.embed(long.map(x => m.doc(x))); const per = long.length / ((Date.now() - t) / 1000), t2 = Date.now(); for (let i = 0; i < 10; i++) await s.embed([m.ask(ASKS[i].q)])
-      const r = {name, ...how, startMs: start, textsPerSecond: +per.toFixed(1), oneQuestionMs: Math.round((Date.now() - t2) / 10), memoryMB: s.memory(), hoursFor20000: +(20000 / per / 3600).toFixed(2)}; out.push(r); console.log(JSON.stringify(r)) } finally { s.stop(); await sleep(500) }
+    let s; const t0 = Date.now()
+    try { s = await serve(folder, m, how); const start = Date.now() - t0; await s.embed([m.doc(long[0])]); const t = Date.now(); await s.embed(long.map(x => m.doc(x))); const per = long.length / ((Date.now() - t) / 1000), t2 = Date.now(); for (let i = 0; i < 10; i++) await s.embed([m.ask(ASKS[i].q)])
+      const r = {name, ...how, startMs: start, textsPerSecond: +per.toFixed(1), oneQuestionMs: Math.round((Date.now() - t2) / 10), memoryMB: s.memory(), hoursFor20000: +(20000 / per / 3600).toFixed(2)}; out.push(r); console.log(JSON.stringify(r)) } catch (e) { out.push({name, ...how, error: e.message}); console.log(name, JSON.stringify(how), 'FAILED', e.message.slice(0, 300)) } finally { s?.stop(); await sleep(500) }
   } return out
 }
 async function get(folder) {

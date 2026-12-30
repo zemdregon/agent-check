@@ -4,16 +4,17 @@ name: Agent check
 on:
   workflow_dispatch:
     inputs:
-      search:
-        description: Also run the search test
-        type: boolean
-        default: false
+      what:
+        description: What to run
+        type: choice
+        options: [agents, search, search-windows-arm]
 permissions: {}
 defaults:
   run:
     shell: bash
 jobs:
   agents:
+    if: inputs.what == 'agents'
     strategy:
       fail-fast: false
       matrix:
@@ -42,14 +43,11 @@ jobs:
           name: agents-${{ matrix.os }}
           path: results-*.json
   search:
-    if: inputs.search
+    if: startsWith(inputs.what, 'search')
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {os: windows-2025, file: llama-b13810-bin-win-cpu-x64.zip}
-          - {os: windows-11-arm, file: llama-b13810-bin-win-cpu-arm64.zip}
-          - {os: ubuntu-24.04, file: llama-b13810-bin-ubuntu-x64.tar.gz}
+        include: ${{ fromJSON(inputs.what == 'search' && '[{"os":"windows-2025","file":"llama-b13810-bin-win-cpu-x64.zip"},{"os":"windows-11-arm","file":"llama-b13810-bin-win-cpu-arm64.zip"},{"os":"ubuntu-24.04","file":"llama-b13810-bin-ubuntu-x64.tar.gz"}]' || '[{"os":"windows-11-arm","file":"llama-b13810-bin-win-cpu-arm64.zip"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
