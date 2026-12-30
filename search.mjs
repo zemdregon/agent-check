@@ -27,7 +27,8 @@ export function wordSearch(docs) {
 export const cut = (v, n) => { const x = v.slice(0, n), l = Math.hypot(...x); return x.map(a => a / l) }
 export const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s }
 export const order = scores => scores.map((s, i) => [s, i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map(x => x[1])
-export const both = (a, b) => { const s = new Array(a.length).fill(0); for (const o of [order(a), order(b)]) o.forEach((i, r) => s[i] += 1 / (60 + r)); return s }  // both lists together
+// Both lists together. A note without any of the words gets nothing from the word search, otherwise its place there would be chance.
+export const both = (a, b) => { const s = new Array(a.length).fill(0); order(a).forEach((i, r) => s[i] += 1 / (60 + r)); order(b).forEach((i, r) => { if (b[i] > 0) s[i] += 1 / (60 + r) }); return s }
 export function mark(ranks) { const n = ranks.length; return {first: ranks.filter(r => r === 1).length, top5: ranks.filter(r => r <= 5).length, of: n} }
 export const place = (scores, docs, right) => order(scores).findIndex(i => right.includes(docs[i].id)) + 1
 
@@ -70,7 +71,7 @@ async function get(folder) {
 function check() {
   const ok = (n, v) => { console.log(v ? 'ok  ' : 'BAD ', n); if (!v) process.exitCode = 1 }, ids = new Set(CHATS.map(c => c.id))
   ok(`${CHATS.length} chats, ${ASKS.length} questions, every answer exists`, ids.size === CHATS.length && ASKS.every(a => a.right.length && a.right.every(r => ids.has(r)) && a.q))
-  const ws = wordSearch(CHATS), at = q => place(ws(q), CHATS, ['3']); ok('word search finds an error code', at('What was E4031 again?') === 1); ok('order', order([1, 3, 2]).join() === '1,2,0'); ok('both lists', order(both([3, 2, 1], [1, 3, 2]))[0] === 1)
+  const ws = wordSearch(CHATS), at = q => place(ws(q), CHATS, ['3']); ok('word search finds an error code', at('What was E4031 again?') === 1); ok('order', order([1, 3, 2]).join() === '1,2,0'); ok('both lists', order(both([3, 2, 1], [1, 3, 2]))[0] === 1); ok('no word, no points', order(both([1, 3, 2], [0, 0, 0])).join() === '1,2,0')
   ok('cut keeps length 1', Math.abs(Math.hypot(...cut([3, 4, 9], 2)) - 1) < 1e-9); ok('marks', JSON.stringify(mark([1, 4, 9])) === '{"first":1,"top5":2,"of":3}')
 }
 export const save = (n, x) => writeFileSync(join(HERE, `${n}-${process.platform}-${process.arch}.json`), JSON.stringify(x, null, 1))
