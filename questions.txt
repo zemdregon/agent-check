@@ -1,0 +1,35 @@
+# "right numbers | kind | question". Any of the numbers counts as right.
+1,41 | other words | Since when can people collect their bread so early?
+2 | other words | Why did shoppers have to start over after paying did not work out?
+3 | code word | What was E4031 again?
+14 | code word | What was E4013 again?
+6 | other words | What do we do with very big cake orders?
+7 | other words | Customers said they never got our mail. How did we solve that?
+8 | other words | How early can someone who is not a member reserve?
+9,42 | other words | How did we stop double bookings?
+10 | other words | What happens with a free place in the hall after a cancellation?
+11 | other words | Why did people get the same message two times?
+12 | other words | Do wins from two years ago still count?
+15,43 | other words | When does the app not tell me to water the plants?
+16 | other words | Why is the data stored on the device and not online?
+19 | other words | At what time do we warn about a cold night?
+20 | other words | Which feature did we remove although some testers liked it?
+21 | other words | What was wrong with very long diaries on older phones?
+22,44 | other words | Can there be a hole in the numbering of the bills?
+23 | other words | How do we calculate VAT, per item or on the sum?
+24 | other words | Why were some characters missing in the printed document?
+27 | other words | May we erase the bills of someone who leaves?
+29 | other words | The sound went silent when the display switched off. What did we do?
+32,45 | other words | Why was the floor plan upside down?
+33 | other words | Does the tour work without internet?
+37 | other words | How long would it take to get everything back after a disaster?
+39 | other words | Why did we change our hosting company?
+40 | other words | Why can nobody log in with a password any more?
+5 | German | Warum haben wir Bilder in drei Größen?
+25 | German | Wann bekommt ein Kunde die dritte Mahnung?
+17 | Spanish | ¿Qué pasa con las fotos antiguas de las plantas?
+30 | Spanish | ¿Cómo se abre el texto correcto delante de un cuadro?
+38 | Korean | 새 버전은 공개하기 전에 어디에서 확인하나요?
+36 | Korean | 비밀 키는 어디에 보관하나요?
+13 | Japanese | 夏のキャンプの支払い一覧はどこにありますか?
+18 | Japanese | 種まきの日の名前はなぜ変わりましたか?

@@ -1,0 +1,62 @@
+# Goes to .github/workflows/check.yml in a small public project. Starts only by hand.
+# The public project holds: package.json, systems.mjs, search.mjs, chats.txt, questions.txt and this file. Never own.mjs.
+name: Agent check
+on: workflow_dispatch
+permissions: {}
+defaults:
+  run:
+    shell: bash
+jobs:
+  agents:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm, ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap socat ripgrep
+      - run: npm install --no-audit --no-fund
+      - run: node systems.mjs check
+      - run: node systems.mjs real
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agents-${{ matrix.os }}
+          path: results-*.json
+  search:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2025, file: llama-b13810-bin-win-cpu-x64.zip}
+          - {os: windows-11-arm, file: llama-b13810-bin-win-cpu-arm64.zip}
+          - {os: ubuntu-24.04, file: llama-b13810-bin-ubuntu-x64.tar.gz}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: |
+          curl -fsSL -o "$FILE" "https://github.com/ggml-org/llama.cpp/releases/download/b13810/$FILE"
+          mkdir llama
+          if [ "$RUNNER_OS" = Windows ]; then powershell -NoProfile -c "Expand-Archive '$FILE' llama"; else tar -xzf "$FILE" -C llama; fi
+        env:
+          FILE: ${{ matrix.file }}
+      - run: node search.mjs check
+      - run: node search.mjs get models
+      - run: LLAMA="$PWD/$(find llama -type f \( -name llama-server -o -name llama-server.exe \) | head -1)" node search.mjs real models
+      - uses: actions/upload-artifact@v7
+        with:
+          name: search-${{ matrix.os }}
+          path: results-*.json

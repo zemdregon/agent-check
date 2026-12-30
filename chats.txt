@@ -1,0 +1,46 @@
+# Made-up chats. "number | project | text". Many are alike on purpose.
+1 | Bakery Shop | We moved the pickup time from 9:00 to 7:30 because regulars come before work. Sunday stays at 9:00.
+2 | Bakery Shop | The basket lost its items when a customer went back from the payment page. It now keeps them for two days.
+3 | Bakery Shop | Payment failed with error E4031 for cards from Canada. The address check was too strict, so we turned it off for Canada.
+4 | Bakery Shop | We decided against a loyalty card for now. Too much work for a shop with one counter.
+5 | Bakery Shop | Photos of the cakes loaded slowly on phones. We now make three sizes and load the small one first.
+6 | Bakery Shop | Orders above 80 dollars need a call from us first, because two large ones were never picked up.
+7 | Bakery Shop | The confirmation email went to spam. We set up the sender records at the domain, and now it arrives.
+8 | Tennis Club | Members may book a court ten days ahead, guests only two. The committee voted on it in March.
+9 | Tennis Club | Two people got the same court at the same moment. The booking now locks the hour before it saves.
+10 | Tennis Club | The club wanted a waiting list for the indoor hall. When somebody cancels, the first in line has 30 minutes to say yes.
+11 | Tennis Club | Reminders went out twice because the job ran on both servers. Only one server sends them now.
+12 | Tennis Club | The ranking counts only the last twelve months. Old results stay visible but give no points.
+13 | Tennis Club | The coach asked for a list of who paid for the summer camp. It is a CSV export under Members.
+14 | Tennis Club | Error E4013 showed up when a member without an email address wanted to book. We now ask for one first.
+15 | Garden Diary | Watering reminders depend on the weather now. If more than 5 mm of rain fell, the app stays quiet.
+16 | Garden Diary | We picked SQLite on the phone, because people have no signal in the garden. It syncs at home.
+17 | Garden Diary | The plant photos filled up the phone. Older ones go to the cloud after 90 days, and a small copy stays.
+18 | Garden Diary | Users mixed up the sowing date and the planting date. We renamed the first one to "Seeds in the soil".
+19 | Garden Diary | The frost warning came too late. It is now sent at 6 in the evening and no longer at 10.
+20 | Garden Diary | The moon calendar is out. Three testers wanted it, but it doubled the size of the settings.
+21 | Garden Diary | The app crashed on old Android phones when a diary had more than 500 entries. It now loads 50 at a time.
+22 | Invoice Tool | Invoice numbers must not have gaps, says the tax office. Deleted drafts no longer use up a number.
+23 | Invoice Tool | We round the tax for every line and not for the total. The accountant confirmed it by phone.
+24 | Invoice Tool | The PDF showed boxes where Polish letters should be. The font had no such letters, so we changed it.
+25 | Invoice Tool | Reminders for late payment go out after 14, 28 and 42 days. The third one is a letter on paper.
+26 | Invoice Tool | The bank import reads the file twice if you click twice. The button is now off while it works.
+27 | Invoice Tool | We keep invoices for ten years, even when a customer deletes the account. The law asks for it.
+28 | Invoice Tool | The dark mode of the invoice list was unreadable, light grey on white. Both colours come from one place now.
+29 | Museum Guide | The audio stopped when the screen went dark. It now plays on, with buttons on the lock screen.
+30 | Museum Guide | Visitors hold the phone to a sign next to the painting, and the right text opens. We use NFC and a printed code as backup.
+31 | Museum Guide | The children's tour has shorter texts and a riddle in every room. The museum writes them itself.
+32 | Museum Guide | The map turned the wrong way on the second floor, because the plan was drawn from the south.
+33 | Museum Guide | All tours can be saved before the visit, about 200 MB. The building has thick walls and no reception.
+34 | Museum Guide | We dropped the quiz with prizes. The museum had nobody to hand them out.
+35 | Museum Guide | Opening hours came from two places and did not match. Now only the museum's own website counts.
+36 | Shared | We put all secrets into the password store of the hosting company. The old files were deleted from the servers.
+37 | Shared | Backups run every night at 3 and are kept for 30 days. We tried to restore one in May, and it took 40 minutes.
+38 | Shared | New versions go to a test address first. They go live only after somebody clicked through the main pages.
+39 | Shared | We moved from the old host to the new one, because the bill had tripled after the traffic of the spring sale.
+40 | Shared | Everyone signs in with a passkey. Passwords are off since a former helper still had access.
+41 | Bakery Shop | function pickupSlots(day) { return day === 0 ? range(9, 13) : range(7.5, 17) } // Sunday is different
+42 | Tennis Club | function lockHour(court, start) { return db.insertUnique('locks', court + ':' + start) } // stops double use
+43 | Garden Diary | function shouldWater(rainMm, lastDays) { return rainMm < 5 && lastDays >= 2 }
+44 | Invoice Tool | function nextNumber(year) { return db.transaction(() => last(year) + 1) } // only when the invoice is sent
+45 | Museum Guide | function rotatePlan(floor) { return floor === 2 ? 180 : 0 } // drawn from the south
